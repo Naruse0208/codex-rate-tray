@@ -1,0 +1,19 @@
+# 作業用ファイル・検証データ（ブラウザープロファイルを含む）
+/work/
+
+# 配布用に生成するフォルダー・ZIP
+/outputs/
+
+# ビルドで生成される実行ファイルとハッシュ
+/package/CodexRateTray.exe
+/package/SHA256.txt
+
+# Visual Studio / Windows のローカル設定
+/.vs/
+*.user
+*.suo
+
+# 認証情報・個人用の設定ファイル
+.env
+.env.*
+!.env.example

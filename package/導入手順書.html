@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex Rate Tray 導入手順書</title>
+  <style>
+    :root { color-scheme: light; --ink:#172033; --muted:#667085; --line:#dfe4ea; --brand:#0b7a55; --soft:#edf8f3; --warn:#a15c00; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#f5f7fa; font-family:"Segoe UI","Yu Gothic UI",sans-serif; line-height:1.75; }
+    main { max-width:920px; margin:38px auto; padding:42px 54px; background:white; border:1px solid var(--line); border-radius:18px; box-shadow:0 10px 30px rgba(28,39,60,.08); }
+    h1 { margin:0 0 8px; font-size:2rem; letter-spacing:.01em; }
+    h2 { margin:2.2em 0 .7em; padding-bottom:.35em; border-bottom:1px solid var(--line); font-size:1.35rem; }
+    h3 { margin:1.5em 0 .45em; font-size:1.08rem; }
+    p, li { font-size:1rem; }
+    .lead { color:var(--muted); font-size:1.08rem; }
+    .card { margin:1.1em 0; padding:18px 22px; border:1px solid #cce9dd; border-radius:12px; background:var(--soft); }
+    .notice { margin:1.1em 0; padding:15px 19px; border-left:4px solid #e49a2e; background:#fff8eb; color:#5e4219; }
+    .step { display:grid; grid-template-columns:42px 1fr; gap:12px; margin:18px 0; align-items:start; }
+    .num { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; color:white; background:var(--brand); font-weight:700; }
+    code { padding:.14em .38em; border-radius:5px; background:#f0f2f5; font-family:Consolas,monospace; }
+    table { width:100%; border-collapse:collapse; margin:1em 0; }
+    th, td { padding:10px 12px; text-align:left; border:1px solid var(--line); }
+    th { background:#f6f8fa; }
+    a { color:#075fba; }
+    .tray-example { display:block; max-width:100%; margin:1em 0; border:1px solid var(--line); }
+    .badge { display:inline-block; min-width:3.3em; padding:.08em .5em; border-radius:999px; color:white; text-align:center; font-weight:700; }
+    .green { background:#1e915f; } .orange { background:#eb9123; } .red { background:#d23745; }
+    footer { margin-top:3em; padding-top:1em; border-top:1px solid var(--line); color:var(--muted); font-size:.9rem; }
+    @media (max-width:680px) { main { margin:0; padding:26px 22px; border-radius:0; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Codex Rate Tray 導入手順書</h1>
+  <p class="lead">Codex のレート制限残量を、Windows の通知領域（タスクバー右下）でいつでも確認できるようにします。</p>
+
+  <div class="card">
+    <strong>できること</strong>
+    <ul>
+      <li>10秒ごとに Codex の残量とリセット時刻を更新</li>
+      <li>通知領域の数字だけで週枠の残量を確認</li>
+      <li>Windows へのログオン後に自動起動</li>
+      <li>残量が10ポイント以上低下したときだけ通知。取得失敗時は前回値を残し、原因をログで確認</li>
+    </ul>
+  </div>
+
+  <h2>1. 動作条件</h2>
+  <ul>
+    <li>Windows 10 / 11（64ビット）</li>
+    <li>初回セットアップ時のインターネット接続</li>
+    <li>Codex または ChatGPT にログイン済みであること</li>
+  </ul>
+  <p>管理者権限は不要です。アプリと専用の Codex CLI は、現在のユーザーの <code>%LOCALAPPDATA%\CodexRateTray</code> に入ります。</p>
+
+  <h2>2. インストール</h2>
+  <div class="step"><div class="num">1</div><div><strong>ZIP を展開</strong><br>ダウンロードした ZIP を右クリックし、「すべて展開」を選びます。ZIP の中から直接実行しないでください。</div></div>
+  <div class="step"><div class="num">2</div><div><strong><code>Install.cmd</code> をダブルクリック</strong><br>青い画面が出た場合は、初回セットアップが終わるまで待ちます。Codex CLI のダウンロードに数分かかることがあります。</div></div>
+  <div class="step"><div class="num">3</div><div><strong>完了を確認</strong><br>「インストールが完了しました」と表示されたら、何かキーを押して画面を閉じます。</div></div>
+  <div class="step"><div class="num">4</div><div><strong>通知領域を確認</strong><br>タスクバー右下に透明背景の色付き数字が現れます。見えない場合は「隠れているインジケーターを表示します」の <strong>︿</strong> を開いてください。</div></div>
+
+  <div class="notice"><strong>Windows の警告が出た場合:</strong> 「詳細情報」→「実行」を選びます。このアプリは個人用に作成した未署名アプリのため、初回だけ警告される場合があります。</div>
+
+  <h2>通知領域での表示例</h2>
+  <p>下図の緑色の <strong>97</strong> が本アプリの表示例です。数字は週枠の残量（%）を表し、背景は透明です。ほかのアイコンはWindowsや別アプリのものです。</p>
+  <img class="tray-example" src="assets/tray-example.png" alt="タスクバー右下の通知領域に、緑色で97と表示されているCodex Rate Trayの例">
+
+  <h2>3. 見方と操作</h2>
+  <p>透明背景の色付きピクセル数字は、週枠の「残り％」です。通知領域の16×16表示に合わせて直接描画し、100% は <strong>99</strong> と表示します。</p>
+  <table>
+    <thead><tr><th>色</th><th>意味</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge green">緑</span></td><td>残り 31%以上</td></tr>
+      <tr><td><span class="badge orange">橙</span></td><td>残り 11〜30%</td></tr>
+      <tr><td><span class="badge red">赤</span></td><td>残り 10%以下</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>左クリック:</strong> 残量とリセット時刻を通知で表示</li>
+    <li><strong>右クリック:</strong> 週枠、リセット時刻、更新時刻、各種メニューを表示</li>
+    <li><strong>今すぐ更新:</strong> 10秒を待たずに再取得</li>
+    <li><strong>Windows 起動時に自動起動:</strong> チェックのオン・オフを切り替え</li>
+  </ul>
+  <p>残量の通知は、最初の取得時には出ません。その後、残量が前回の通知基準から10ポイント以上下がった時だけ表示します。残量が変わらない・増える場合や、単なる更新失敗では通知しません。</p>
+  <p>このアプリの通知領域表示は週枠専用です。将来レスポンスにほかの時間枠が含まれても、週枠を優先して表示します。</p>
+
+  <h2>4. 自動起動</h2>
+  <p>通常のインストールでは自動起動が有効になります。PC 再起動後、Windows にログオンすると通知領域に自動で現れます。</p>
+  <p>無効にしたいときは、通知領域の数字を右クリックし、「Windows 起動時に自動起動」のチェックを外します。</p>
+
+  <h2>5. 困ったとき</h2>
+  <h3>数字ではなく「?」が表示される</h3>
+  <ol>
+    <li>1分ほど待ち、右クリックして「今すぐ更新」を選びます。</li>
+    <li>改善しない場合は「ログを開く」を選び、末尾のエラーを確認します。</li>
+    <li>Codex / ChatGPT からログアウトしている場合は、Codex アプリでログインし直します。</li>
+    <li>それでも直らない場合は、このフォルダーの <code>Install.cmd</code> をもう一度実行します。</li>
+  </ol>
+
+  <h3>アイコンが見つからない</h3>
+  <p>タスクバー右下の <strong>︿</strong> を開き、「Codex Rate Tray」を探します。常に表示したい場合は、Windows の「タスクバー設定」→「その他のシステム トレイ アイコン」でオンにします。</p>
+
+  <h3>表示が古い</h3>
+  <p>右クリックメニューの「更新」時刻を確認し、「今すぐ更新」を選びます。取得に失敗すると前回の値を維持し、メニューに「前回更新失敗」と表示します。</p>
+
+  <h2>6. アンインストール</h2>
+  <p>スタートメニューの「Codex Rate Tray をアンインストール」を実行します。または、展開したフォルダーの <code>Uninstall.cmd</code> をダブルクリックします。</p>
+  <p>アプリ本体、専用 Codex CLI、ログ、自動起動設定、スタートメニューのショートカットが削除されます。Codex 本体や ChatGPT のデータは削除しません。</p>
+
+  <h2>7. 技術上の注意</h2>
+  <p>参照記事と同様に、Codex CLI の <code>codex app-server</code> を起動し、JSON-RPC の <code>account/rateLimits/read</code> から利用枠を取得します。アクセストークンをアプリが直接読み取ったり、保存したりすることはありません。</p>
+  <div class="notice"><strong>互換性:</strong> app-server は公式ドキュメント上で experimental の機能です。Codex CLI の将来バージョンでメソッド名やレスポンス形式が変わると、アプリの更新が必要になる場合があります。そのため、動作確認済みの Codex CLI 0.145.0 をアプリ専用に固定しています。</div>
+  <p>参考: <a href="https://qiita.com/tatsuya582/items/5ca0c12a8495530f7d09">Qiita の参照記事</a> / <a href="https://developers.openai.com/codex/app-server/">OpenAI Codex App Server</a></p>
+
+  <footer>Codex Rate Tray 1.0.0 / 動作確認: Windows 10 x64、Codex CLI 0.145.0</footer>
+</main>
+</body>
+</html>
