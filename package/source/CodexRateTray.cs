@@ -43,35 +43,47 @@ namespace CodexRateTray
     {
         private const string AppName = "CodexRateTray";
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string SettingsKeyPath = @"Software\CodexRateTray";
+        private const string NotificationsValueName = "NotifyOnTenPointDrop";
         private const int RefreshSeconds = 10;
 
-        private readonly NotifyIcon _tray;
+        private readonly NotifyIcon _fiveHourTray;
+        private readonly NotifyIcon _weeklyTray;
         private readonly System.Windows.Forms.Timer _timer;
         private readonly string _exePath;
         private bool _refreshing;
+        private bool _notificationsEnabled;
         private RateSnapshot _snapshot;
-        // This is a moving high-water mark.  A notification is emitted only
-        // after the minimum remaining percentage has fallen 10 points from it.
-        private int? _notificationReferenceRemainingPercent;
-        private Icon _currentIcon;
+        private int? _fiveHourNotificationReferenceRemainingPercent;
+        private int? _weeklyNotificationReferenceRemainingPercent;
+        private Icon _fiveHourIcon;
+        private Icon _weeklyIcon;
+        private ContextMenuStrip _fiveHourMenu;
+        private ContextMenuStrip _weeklyMenu;
 
         public TrayContext()
         {
             _exePath = Process.GetCurrentProcess().MainModule.FileName;
+            _notificationsEnabled = LoadNotificationsEnabled();
             Log.Info("起動しました。");
 
-            _tray = new NotifyIcon();
-            _tray.Visible = true;
-            _tray.Text = "Codex レート残量: 取得中";
-            _tray.MouseClick += OnTrayMouseClick;
+            _fiveHourTray = new NotifyIcon();
+            _fiveHourTray.Text = "Codex 5時間枠: 取得中";
+            _fiveHourTray.MouseClick += OnTrayMouseClick;
+
+            _weeklyTray = new NotifyIcon();
+            _weeklyTray.Text = "Codex 週枠: 取得中";
+            _weeklyTray.MouseClick += OnTrayMouseClick;
 
             _timer = new System.Windows.Forms.Timer();
             _timer.Interval = RefreshSeconds * 1000;
             _timer.Tick += delegate { RefreshAsync(false); };
             _timer.Start();
 
-            ApplyIcon(null);
-            RebuildMenu();
+            ApplyIcons(null);
+            RebuildMenus();
+            _fiveHourTray.Visible = true;
+            _weeklyTray.Visible = true;
             RefreshAsync(true);
         }
 
@@ -81,12 +93,14 @@ namespace CodexRateTray
             {
                 _timer.Stop();
                 _timer.Dispose();
-                _tray.Visible = false;
-                _tray.Dispose();
-                if (_currentIcon != null)
-                {
-                    _currentIcon.Dispose();
-                }
+                _fiveHourTray.Visible = false;
+                _weeklyTray.Visible = false;
+                _fiveHourTray.Dispose();
+                _weeklyTray.Dispose();
+                if (_fiveHourMenu != null) _fiveHourMenu.Dispose();
+                if (_weeklyMenu != null) _weeklyMenu.Dispose();
+                if (_fiveHourIcon != null) _fiveHourIcon.Dispose();
+                if (_weeklyIcon != null) _weeklyIcon.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -95,7 +109,11 @@ namespace CodexRateTray
         {
             if (e.Button == MouseButtons.Left)
             {
-                ShowStatusBalloon();
+                var tray = sender as NotifyIcon;
+                if (tray != null && tray.ContextMenuStrip != null)
+                {
+                    tray.ContextMenuStrip.Show(Cursor.Position);
+                }
             }
         }
 
@@ -109,7 +127,7 @@ namespace CodexRateTray
             _refreshing = true;
             if (!firstRun)
             {
-                SetTooltip("Codex レート残量: 更新中");
+                SetTooltips("更新中");
             }
 
             try
@@ -117,9 +135,9 @@ namespace CodexRateTray
                 var snapshot = await Task.Run(() => CodexClient.ReadRateLimits());
                 _snapshot = snapshot;
                 Log.Info("更新成功: " + snapshot.ToLogText());
-                ApplyIcon(snapshot);
-                SetTooltip(snapshot.ToTooltip());
-                RebuildMenu();
+                ApplyIcons(snapshot);
+                SetTooltips(null);
+                RebuildMenus();
                 MaybeWarn(snapshot);
             }
             catch (Exception ex)
@@ -128,15 +146,15 @@ namespace CodexRateTray
                 var message = ShortMessage(ex.Message, 90);
                 if (_snapshot == null)
                 {
-                    ApplyIcon(null);
-                    SetTooltip("Codex レート残量: 取得失敗");
+                    ApplyIcons(null);
+                    SetTooltips("取得失敗");
                 }
                 else
                 {
                     _snapshot.Error = message;
-                    SetTooltip(_snapshot.ToTooltip() + " / 更新失敗");
+                    SetTooltips("更新失敗");
                 }
-                RebuildMenu();
+                RebuildMenus();
 
                 // A failed refresh is deliberately silent.  The previous value
                 // remains visible and the right-click menu and log show details.
@@ -149,65 +167,75 @@ namespace CodexRateTray
 
         private void MaybeWarn(RateSnapshot snapshot)
         {
-            if (snapshot.Windows.Count == 0)
+            if (snapshot.FiveHourWindow == null)
             {
+                _fiveHourNotificationReferenceRemainingPercent = null;
+            }
+            else
+            {
+                MaybeWarnWindow(
+                    snapshot.FiveHourWindow,
+                    ref _fiveHourNotificationReferenceRemainingPercent,
+                    _fiveHourTray);
+            }
+
+            if (snapshot.WeeklyWindow == null)
+            {
+                _weeklyNotificationReferenceRemainingPercent = null;
+            }
+            else
+            {
+                MaybeWarnWindow(
+                    snapshot.WeeklyWindow,
+                    ref _weeklyNotificationReferenceRemainingPercent,
+                    _weeklyTray);
+            }
+        }
+
+        private void MaybeWarnWindow(RateWindow window, ref int? reference, NotifyIcon tray)
+        {
+            var remaining = window.RemainingPercent;
+            if (!reference.HasValue || remaining > reference.Value || !_notificationsEnabled)
+            {
+                // While notifications are off, keep tracking the latest value
+                // so turning them back on never reports an old decrease.
+                reference = remaining;
                 return;
             }
 
-            var displayedWindow = snapshot.DisplayWindow;
-            if (displayedWindow == null)
+            if (remaining <= reference.Value - 10)
             {
-                return;
-            }
-            var remaining = displayedWindow.RemainingPercent;
-            if (!_notificationReferenceRemainingPercent.HasValue)
-            {
-                // The first successful reading establishes the baseline; it
-                // should never produce a notification on its own.
-                _notificationReferenceRemainingPercent = remaining;
-                return;
-            }
-
-            if (remaining > _notificationReferenceRemainingPercent.Value)
-            {
-                // When the allowance recovers, use that higher value as the
-                // next baseline.  A later 10-point fall will warn again.
-                _notificationReferenceRemainingPercent = remaining;
-                return;
-            }
-
-            if (remaining <= _notificationReferenceRemainingPercent.Value - 10)
-            {
-                _notificationReferenceRemainingPercent = remaining;
-                Log.Info("週枠の残量が10ポイント以上低下したため通知: " + remaining + "%");
-                _tray.ShowBalloonTip(
+                reference = remaining;
+                Log.Info(window.Label + "の残量が10ポイント以上低下したため通知: " + remaining + "%");
+                tray.ShowBalloonTip(
                     7000,
-                    "Codex の残量が低下しました",
-                    snapshot.ToBalloonText(),
+                    "Codex " + window.Label + "の残量が低下しました",
+                    _snapshot.ToBalloonText(window),
                     ToolTipIcon.Warning);
             }
         }
 
-        private void ShowStatusBalloon()
+        private void RebuildMenus()
         {
-            if (_snapshot == null)
+            // Do not make an open menu disappear during the 10-second refresh.
+            // It will receive fresh values on the first refresh after closing.
+            if ((_fiveHourMenu != null && _fiveHourMenu.Visible) ||
+                (_weeklyMenu != null && _weeklyMenu.Visible))
             {
-                _tray.ShowBalloonTip(
-                    5000,
-                    "Codex レート残量",
-                    _refreshing ? "取得中です…" : "まだ取得できていません。",
-                    ToolTipIcon.Info);
                 return;
             }
 
-            _tray.ShowBalloonTip(
-                7000,
-                "Codex レート残量",
-                _snapshot.ToBalloonText(),
-                _snapshot.Error == null ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            var oldFiveHourMenu = _fiveHourMenu;
+            var oldWeeklyMenu = _weeklyMenu;
+            _fiveHourMenu = BuildMenu();
+            _weeklyMenu = BuildMenu();
+            _fiveHourTray.ContextMenuStrip = _fiveHourMenu;
+            _weeklyTray.ContextMenuStrip = _weeklyMenu;
+            if (oldFiveHourMenu != null) oldFiveHourMenu.Dispose();
+            if (oldWeeklyMenu != null) oldWeeklyMenu.Dispose();
         }
 
-        private void RebuildMenu()
+        private ContextMenuStrip BuildMenu()
         {
             var menu = new ContextMenuStrip();
 
@@ -231,21 +259,9 @@ namespace CodexRateTray
                     menu.Items.Add(plan);
                 }
 
-                var window = _snapshot.DisplayWindow;
-                if (window != null)
-                {
-                    var item = new ToolStripMenuItem(
-                        window.Label + ": 残り " + window.RemainingPercent + "%（使用 " + window.UsedPercent + "%）");
-                    item.Enabled = false;
-                    menu.Items.Add(item);
-
-                    var reset = new ToolStripMenuItem(
-                        "    リセット: " + window.ResetLocal.ToString("M/d HH:mm") +
-                        "（" + FormatRemaining(window.ResetLocal - DateTime.Now) + "）");
-                    reset.Enabled = false;
-                    menu.Items.Add(reset);
-                }
-                else
+                AddWindowToMenu(menu, _snapshot.FiveHourWindow, "5時間枠");
+                AddWindowToMenu(menu, _snapshot.WeeklyWindow, "週枠");
+                if (_snapshot.FiveHourWindow == null && _snapshot.WeeklyWindow == null)
                 {
                     var none = new ToolStripMenuItem("利用枠の情報がありません");
                     none.Enabled = false;
@@ -277,6 +293,34 @@ namespace CodexRateTray
                 OpenTarget("https://chatgpt.com/codex/settings/usage");
             };
             menu.Items.Add(openUsage);
+
+            var notifications = new ToolStripMenuItem("10ポイント低下時に通知");
+            notifications.Name = "notifications";
+            notifications.Checked = _notificationsEnabled;
+            notifications.CheckOnClick = true;
+            notifications.Click += delegate
+            {
+                try
+                {
+                    SetNotificationsEnabled(notifications.Checked);
+                    SyncNotificationMenuChecks();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("通知設定の変更に失敗", ex);
+                    notifications.Checked = _notificationsEnabled;
+                    MessageBox.Show(
+                        "通知設定を変更できませんでした。\n\n" + ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            };
+            menu.Items.Add(notifications);
+
+            var openTiboX = new ToolStripMenuItem("TiboのXを開く");
+            openTiboX.Click += delegate { OpenTarget("https://x.com/thsottiaux"); };
+            menu.Items.Add(openTiboX);
 
             var openLog = new ToolStripMenuItem("ログを開く");
             openLog.Click += delegate
@@ -317,50 +361,70 @@ namespace CodexRateTray
                 ExitThread();
             };
             menu.Items.Add(exit);
-
-            var old = _tray.ContextMenuStrip;
-            _tray.ContextMenuStrip = menu;
-            if (old != null)
-            {
-                old.Dispose();
-            }
+            return menu;
         }
 
-        private void ApplyIcon(RateSnapshot snapshot)
+        private static void AddWindowToMenu(ContextMenuStrip menu, RateWindow window, string missingLabel)
         {
-            int? remaining = null;
-            Color color = Color.FromArgb(95, 105, 120);
-
-            if (snapshot != null && snapshot.DisplayWindow != null)
+            if (window == null)
             {
-                remaining = snapshot.DisplayWindow.RemainingPercent;
-                if (remaining <= 10)
-                {
-                    color = Color.FromArgb(210, 55, 65);
-                }
-                else if (remaining <= 30)
-                {
-                    color = Color.FromArgb(235, 145, 35);
-                }
-                else
-                {
-                    color = Color.FromArgb(30, 145, 95);
-                }
+                var unavailable = new ToolStripMenuItem(missingLabel + ": 情報なし");
+                unavailable.Enabled = false;
+                menu.Items.Add(unavailable);
+                return;
             }
 
-            var next = TrayIconFactory.Create(remaining, color);
-            _tray.Icon = next;
-            var old = _currentIcon;
-            _currentIcon = next;
-            if (old != null)
-            {
-                old.Dispose();
-            }
+            var item = new ToolStripMenuItem(
+                window.Label + ": 残り " + window.RemainingPercent + "%（使用 " + window.UsedPercent + "%）");
+            item.Enabled = false;
+            menu.Items.Add(item);
+
+            var reset = new ToolStripMenuItem(
+                "    リセット: " + window.ResetLocal.ToString("M/d HH:mm") +
+                "（" + FormatRemaining(window.ResetLocal - DateTime.Now) + "）");
+            reset.Enabled = false;
+            menu.Items.Add(reset);
         }
 
-        private void SetTooltip(string text)
+        private void ApplyIcons(RateSnapshot snapshot)
         {
-            _tray.Text = ShortMessage(text, 63);
+            ApplyIcon(
+                _fiveHourTray,
+                ref _fiveHourIcon,
+                snapshot == null ? null : snapshot.FiveHourWindow,
+                Color.FromArgb(255, 176, 0));
+            ApplyIcon(
+                _weeklyTray,
+                ref _weeklyIcon,
+                snapshot == null ? null : snapshot.WeeklyWindow,
+                Color.FromArgb(32, 200, 120));
+        }
+
+        private static void ApplyIcon(NotifyIcon tray, ref Icon currentIcon, RateWindow window, Color color)
+        {
+            var next = TrayIconFactory.Create(
+                window == null ? (int?)null : window.RemainingPercent,
+                window == null ? Color.FromArgb(95, 105, 120) : color);
+            tray.Icon = next;
+            var old = currentIcon;
+            currentIcon = next;
+            if (old != null) old.Dispose();
+        }
+
+        private void SetTooltips(string status)
+        {
+            _fiveHourTray.Text = BuildTooltip("5時間枠", _snapshot == null ? null : _snapshot.FiveHourWindow, status);
+            _weeklyTray.Text = BuildTooltip("週枠", _snapshot == null ? null : _snapshot.WeeklyWindow, status);
+        }
+
+        private static string BuildTooltip(string label, RateWindow window, string status)
+        {
+            var text = window == null
+                ? "Codex " + label + ": " + (status ?? "情報なし")
+                : "Codex " + label + ": 残" + window.RemainingPercent + "% / " +
+                  window.ResetLocal.ToString("M/d HH:mm") + "リセット";
+            if (!string.IsNullOrEmpty(status) && window != null) text += " / " + status;
+            return ShortMessage(text, 63);
         }
 
         private static string ShortMessage(string value, int max)
@@ -389,6 +453,48 @@ namespace CodexRateTray
                 return ((int)span.TotalHours) + "時間" + span.Minutes + "分後";
             }
             return Math.Max(1, (int)span.TotalMinutes) + "分後";
+        }
+
+        private static bool LoadNotificationsEnabled()
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, false))
+            {
+                if (key == null) return true;
+                var value = key.GetValue(NotificationsValueName);
+                return value == null || Convert.ToInt32(value) != 0;
+            }
+        }
+
+        private void SetNotificationsEnabled(bool enabled)
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath))
+            {
+                key.SetValue(NotificationsValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
+            }
+            _notificationsEnabled = enabled;
+            if (_snapshot != null)
+            {
+                _fiveHourNotificationReferenceRemainingPercent = _snapshot.FiveHourWindow == null
+                    ? (int?)null
+                    : _snapshot.FiveHourWindow.RemainingPercent;
+                _weeklyNotificationReferenceRemainingPercent = _snapshot.WeeklyWindow == null
+                    ? (int?)null
+                    : _snapshot.WeeklyWindow.RemainingPercent;
+            }
+            Log.Info("10ポイント低下時の通知を " + (enabled ? "有効" : "無効") + " にしました。");
+        }
+
+        private void SyncNotificationMenuChecks()
+        {
+            foreach (var menu in new[] { _fiveHourMenu, _weeklyMenu })
+            {
+                if (menu == null) continue;
+                var matches = menu.Items.Find("notifications", false);
+                if (matches.Length > 0)
+                {
+                    ((ToolStripMenuItem)matches[0]).Checked = _notificationsEnabled;
+                }
+            }
         }
 
         private bool IsStartupEnabled()
@@ -732,15 +838,19 @@ namespace CodexRateTray
         public List<RateWindow> Windows { get; private set; }
         public string Error { get; set; }
 
-        // This tray icon is intentionally a weekly-limit monitor.  If a
-        // future server response omits the weekly window, use the longest
-        // available window rather than showing a misleading empty badge.
-        public RateWindow DisplayWindow
+        public RateWindow FiveHourWindow
         {
             get
             {
-                return Windows.FirstOrDefault(w => w.WindowDurationMinutes == 10080)
-                    ?? Windows.OrderByDescending(w => w.WindowDurationMinutes).FirstOrDefault();
+                return Windows.FirstOrDefault(w => w.WindowDurationMinutes == 300);
+            }
+        }
+
+        public RateWindow WeeklyWindow
+        {
+            get
+            {
+                return Windows.FirstOrDefault(w => w.WindowDurationMinutes == 10080);
             }
         }
 
@@ -774,19 +884,8 @@ namespace CodexRateTray
             return snapshot;
         }
 
-        public string ToTooltip()
+        public string ToBalloonText(RateWindow window)
         {
-            var window = DisplayWindow;
-            if (window == null)
-            {
-                return "Codex: 利用枠情報なし";
-            }
-            return "Codex " + window.Label + ": 残" + window.RemainingPercent + "%";
-        }
-
-        public string ToBalloonText()
-        {
-            var window = DisplayWindow;
             if (window == null)
             {
                 return "利用枠の情報が返されませんでした。";
@@ -807,8 +906,10 @@ namespace CodexRateTray
 
         public string ToLogText()
         {
-            var window = DisplayWindow;
-            return window == null ? "利用枠情報なし" : window.ShortLabel + "=" + window.RemainingPercent + "%";
+            var values = new List<string>();
+            if (FiveHourWindow != null) values.Add("5h=" + FiveHourWindow.RemainingPercent + "%");
+            if (WeeklyWindow != null) values.Add("7d=" + WeeklyWindow.RemainingPercent + "%");
+            return values.Count == 0 ? "利用枠情報なし" : string.Join(", ", values.ToArray());
         }
 
         private static void AddWindow(List<RateWindow> windows, Dictionary<string, object> value, string source)

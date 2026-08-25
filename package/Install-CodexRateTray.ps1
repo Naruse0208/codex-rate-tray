@@ -140,7 +140,7 @@ if (-not $NoLaunch) {
 
 Write-Host ""
 Write-Host "インストールが完了しました。" -ForegroundColor Green
-Write-Host "通知領域の透明背景の数字が Codex の週枠残量です。右クリックすると詳細を確認できます。"
+Write-Host "通知領域のオレンジが5時間枠、緑が週枠の残量です。左クリックまたは右クリックで詳細を確認できます。"
 if (-not $NoStartup) {
     Write-Host "Windows 起動時の自動起動も有効にしました。"
 }

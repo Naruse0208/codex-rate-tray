@@ -27,6 +27,7 @@ Get-Process -Name "CodexRateTray" -ErrorAction SilentlyContinue |
     Stop-Process -Force
 
 Remove-ItemProperty -Path $runKeyPath -Name "CodexRateTray" -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "HKCU:\Software\CodexRateTray" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $appShortcut -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $uninstallShortcut -Force -ErrorAction SilentlyContinue
 
